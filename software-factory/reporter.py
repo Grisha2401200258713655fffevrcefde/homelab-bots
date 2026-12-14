@@ -5,6 +5,10 @@ import base64
 import getpass
 import json
 import re
+import os
+import shlex
+import subprocess
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,8 +50,51 @@ def ensure_branch(repo,token,branch,default):
         request(repo,token,"/git/refs","POST",{"ref":"refs/heads/"+branch,
                 "sha":base["object"]["sha"]})
 
+def assert_not_public(repo):
+    req=urllib.request.Request("https://api.github.com/repos/"+repo,
+        headers={"User-Agent":"homelab-factory-reporter"})
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req,timeout=20):
+            raise RuntimeError("Telemetry repo publicly visible")
+    except urllib.error.HTTPError as e:
+        if e.code!=404:
+            raise
+
+def publish_ssh(cfg):
+    repo=cfg["repository"]
+    if not re.fullmatch(r"[A-Za-z0-9-]+/homelab-telemetry",repo):
+        raise ValueError("Invalid telemetry repo")
+    assert_not_public(repo)
+    report=doctor.collect()
+    branch="server-"+str(report["node"])
+    ssh="ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o GlobalKnownHostsFile=/dev/null"
+    ssh+=" -i "+shlex.quote(str(factory.CONF/"telemetry_ed25519"))
+    ssh+=" -o UserKnownHostsFile="+shlex.quote(str(factory.CONF/"github_known_hosts"))
+    env={**os.environ,"GIT_SSH_COMMAND":ssh,"GIT_TERMINAL_PROMPT":"0",
+         "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null",
+         "GIT_AUTHOR_NAME":"Software Factory","GIT_AUTHOR_EMAIL":"factory@users.noreply.github.com",
+         "GIT_COMMITTER_NAME":"Software Factory","GIT_COMMITTER_EMAIL":"factory@users.noreply.github.com"}
+    with tempfile.TemporaryDirectory(dir=factory.DATA) as d:
+        def git(*args,data=None):
+            p=subprocess.run(["git","-c","core.hooksPath=/dev/null",*args],cwd=d,
+                env=env,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60,check=True)
+            return p.stdout.decode().strip()
+        git("clone","--no-checkout","--depth=1","--single-branch","--branch",branch,
+            "git@github.com:"+repo+".git",".")
+        git("read-tree","HEAD")
+        blob=git("hash-object","-w","--stdin",data=factory.json_bytes(report)+b"\n")
+        git("update-index","--add","--cacheinfo","100644,"+blob+",status.txt")
+        tree=git("write-tree")
+        commit=git("commit-tree",tree,"-p","HEAD","-m","Update structured node status")
+        assert_not_public(repo)
+        git("push","origin",commit+":refs/heads/"+branch)
+    print("Published "+branch+"/status.txt",flush=True)
+
 def publish():
     cfg=json.loads(SETTINGS.read_text())
+    if cfg.get("transport")=="ssh":
+        publish_ssh(cfg)
+        return
     repo,token=cfg["repository"],cfg["token"]
     meta=private_repo(repo,token)
     report=doctor.collect()
@@ -92,7 +139,7 @@ def main():
     except urllib.error.HTTPError as e:
         print("Reporter HTTP status:",e.code)
         raise SystemExit(1)
-    except (OSError,ValueError,RuntimeError,KeyError) as e:
+    except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as e:
         print("Reporter stopped:",type(e).__name__)
         raise SystemExit(1)
 
