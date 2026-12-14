@@ -1,0 +1,26 @@
+[Unit]
+Description=Homelab Alexa read-only Telegram controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=controller.json:/etc/homelab-alexa/controller.json
+LoadCredential=telegram-token:/etc/homelab-alexa/telegram-token
+ExecStart=/usr/bin/python3 /opt/homelab-alexa/current/alexa.py bot --config %d/controller.json --token-file %d/telegram-token
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,19 @@
+[Unit]
+Description=Homelab Alexa local read-only audit
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=homelab-alexa-audit
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /opt/homelab-alexa/current/alexa.py audit --output /var/lib/homelab-alexa-audit/latest.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+UMask=0077
+TimeoutStartSec=30
+MemoryMax=128M
