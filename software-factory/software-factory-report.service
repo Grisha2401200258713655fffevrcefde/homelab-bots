@@ -1,0 +1,8 @@
+[Unit]
+Description=Publish sanitized Software Factory status to private GitHub
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/software-factory/app/reporter.py publish
+UMask=0077
+TimeoutStartSec=240

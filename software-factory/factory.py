@@ -50,6 +50,9 @@ def atomic(path, content):
         finally:
             p.unlink(missing_ok=True)
 
+def event(kind, **fields):
+    atomic(DATA/"last-event.json",json_bytes({"kind":kind,"time":now(),**fields}))
+
 def json_bytes(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
 
@@ -163,7 +166,7 @@ def serve(cfg):
             self.wfile.write(payload)
         def do_POST(self):
             expected = {"/enqueue":("scout",),"/claim":("worker",),
-                        "/finish":("worker",),"/result":("archive","development")}.get(self.path,())
+                        "/finish":("worker",),"/health":ROLES,"/result":("archive","development")}.get(self.path,())
             auth = self.headers.get("Authorization","")
             if not any(hmac.compare_digest(auth,"Bearer "+cfg["tokens"][r]) for r in expected):
                 self.respond(403,{"error":"forbidden"})
@@ -179,7 +182,9 @@ def serve(cfg):
                     raise ValueError("short body")
                 data = json.loads(raw)
                 with connect(path) as db:
-                    if self.path == "/enqueue":
+                    if self.path == "/health":
+                        result = {"ok": True}
+                    elif self.path == "/enqueue":
                         result = enqueue(db,data)
                     elif self.path == "/claim":
                         result = claim(db)
@@ -221,6 +226,7 @@ def scout(cfg):
     page = (i // len(QUERIES)) % 10 + 1
     args = urllib.parse.urlencode({"q":q,"sort":"updated","order":"desc","per_page":4,"page":page})
     items = github_json("/search/repositories?"+args)["items"]
+    queued = duplicates = skipped = 0
     for item in items:
         repo = item["full_name"]
         if not REPO.fullmatch(repo):
@@ -244,14 +250,19 @@ def scout(cfg):
             result = call(cfg,"/enqueue",{"repo":repo,"sha":sha,"meta":meta,
                      "source":base64.b64encode(raw).decode()})
             if result.get("full"):
+                event("scout",queued=queued,duplicates=duplicates,skipped=skipped,full=True)
                 print("Hub quota reached; no further downloads this cycle",flush=True)
                 return
+            duplicates += int(bool(result.get("duplicate")))
+            queued += int(not result.get("duplicate"))
             print("Scout:",repo, "duplicate" if result.get("duplicate") else "queued",flush=True)
         except (urllib.error.HTTPError,ValueError) as e:
             if isinstance(e,urllib.error.HTTPError) and e.code in (403,429):
                 raise
+            skipped += 1
             print("Skipped candidate:",repo,flush=True)
     atomic(cursor,str(i+1).encode())
+    event("scout",queued=queued,duplicates=duplicates,skipped=skipped,full=False)
 
 def run_sandbox(archive, fixtures, image):
     # Enforce rootless execution, never fall back to host or privileged mode.
@@ -334,6 +345,7 @@ def worker(cfg):
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as e:
         report = {"state":"error","reason":type(e).__name__,"time":now()}
     result = call(cfg,"/finish",{"id":job["id"],"lease":job["lease"],"report":report})
+    event("worker",repo=job["repo"],sha=job["sha"],state=report["state"],accepted=result["accepted"])
     print("Worker:",job["repo"],report["state"],"accepted",result["accepted"],flush=True)
 
 def sink(cfg):
@@ -342,6 +354,7 @@ def sink(cfg):
     root.mkdir(exist_ok=True,mode=0o700)
     cursor = root/"cursor"
     after = int(cursor.read_text()) if cursor.exists() else 0
+    saved = 0
     for _ in range(20):
         item = call(cfg,"/result",{"after":after})
         if not item:
@@ -359,7 +372,9 @@ def sink(cfg):
                 item["triage"] = "Needs human verification; no automatic patch/deploy"
             atomic(dest/"source.zip",raw)
             atomic(dest/"record.json",json_bytes(item))
+            saved += 1
         atomic(cursor,str(after).encode())
+    event("sink",saved=saved,cursor=after)
 
 def configure(role):
     path = CONF/"config.json"
@@ -412,6 +427,7 @@ def main():
         try:
             fn(cfg)
         except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as e:
+            event("error",error_type=type(e).__name__)
             print("Cycle failed:",type(e).__name__,flush=True)
             if args.command=="once":
                 raise SystemExit(1)

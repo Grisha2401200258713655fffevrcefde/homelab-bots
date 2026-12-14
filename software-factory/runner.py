@@ -38,6 +38,9 @@ def main():
     if len(children)==1 and children[0].is_dir():
         root=children[0]
     shutil.copytree("/fixtures","/work/fixtures")
+    Path("/work/fixtures").chmod(0o700)
+    for p in Path("/work/fixtures").rglob("*"):
+        p.chmod(0o700 if p.is_dir() else 0o600)
     os.environ["FACTORY_FIXTURES"]="/work/fixtures"
     os.environ["HOME"]="/work"
     files=[p for p in root.rglob("*") if p.is_file()]
