@@ -12,8 +12,18 @@ packages=(git python3 openssh-client ca-certificates)
 [[ "$node" != 103 ]] || packages+=(openssl)
 [[ "$node" != 101 ]] || packages+=(podman uidmap slirp4netns fuse-overlayfs)
 # Only install explicitly needed packages, no dist-upgrade.
-apt-get update
-apt-get install -y --no-install-recommends "${packages[@]}"
+missing=()
+for pkg in "${packages[@]}"; do
+    if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -Fxq 'install ok installed'; then
+        missing+=("$pkg")
+    fi
+done
+if ((${#missing[@]})); then
+    apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -o APT::Update::Error-Mode=any
+    apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --no-upgrade "${missing[@]}"
+else
+    echo "Required packages already installed; skipping APT."
+fi
 
 if ! id factory >/dev/null 2>&1; then useradd -m -s /bin/bash factory; fi
 [[ "$(getent passwd factory | cut -d: -f6)" == /home/factory ]]
