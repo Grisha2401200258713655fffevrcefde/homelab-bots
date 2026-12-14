@@ -1,0 +1,15 @@
+[Unit]
+Description=Homelab Software Factory
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/software-factory/app/factory.py run
+Restart=on-failure
+RestartSec=30
+UMask=0077
+TimeoutStopSec=30
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

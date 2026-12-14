@@ -1,0 +1,6 @@
+ARG BASE=docker.io/library/python:3.12-slim
+FROM ${BASE}
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/work
+COPY runner.py /opt/factory/runner.py
+USER 65534:65534
+ENTRYPOINT ["python","-I","/opt/factory/runner.py"]
